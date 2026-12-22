@@ -53,6 +53,24 @@ makepkg -si
 
 Then start "aMSN 2 Escargot" from the application menu or run `amsn2-escargot`.
 
+## Debian / antiX
+
+Works on 64-bit Debian 11 or newer and antiX 22/23. 32-bit systems are not supported because PySide6 (Qt 6) is only available for x86_64 and ARM64. Python 3.9 or newer is required.
+
+Debian 12 does not package PySide6 and blocks system-wide `pip install`, so use a virtual environment. Qt 6 also needs `libxcb-cursor0` on X11, which is often missing on minimal systems like antiX (without it the program exits with an error about the "xcb" platform plugin).
+
+Run these commands inside the extracted source folder:
+
+```
+sudo apt install python3-venv python3-pycryptodome libxcb-cursor0 libegl1 libxkbcommon-x11-0
+python3 -m venv --system-site-packages ~/.local/share/amsn2-venv
+~/.local/share/amsn2-venv/bin/pip install PySide6-Essentials
+~/.local/share/amsn2-venv/bin/python amsn2.py
+```
+
+Sounds are played with `aplay`, which antiX ships by default. The tray icon works with IceWM and JWM.
+The AppImage also runs on Debian as long as `python3`, `libxcb-cursor0` and `libfuse2` are installed.
+
 ## AppImage
 
 ```
