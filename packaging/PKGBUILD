@@ -1,0 +1,29 @@
+pkgname=amsn2-escargot
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="aMSN 2 fork for Escargot (MSN / Windows Live Messenger revival), Python 3 + Qt 6"
+arch=('any')
+url="https://escargot.chat"
+license=('GPL-2.0-or-later')
+depends=('python' 'pyside6' 'python-pycryptodome')
+optdepends=('pipewire-audio: sounds via pw-play'
+            'libpulse: sounds via paplay'
+            'alsa-utils: sounds via aplay')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  install -d "$pkgdir/usr/lib/$pkgname"
+  cp -r amsn2 papyon amsn2.py "$pkgdir/usr/lib/$pkgname/"
+  find "$pkgdir/usr/lib/$pkgname" -name '__pycache__' -prune -exec rm -rf {} +
+  python -m compileall -q -d "/usr/lib/$pkgname" "$pkgdir/usr/lib/$pkgname"
+  install -Dm755 /dev/stdin "$pkgdir/usr/bin/$pkgname" <<'SH'
+#!/bin/sh
+exec python3 /usr/lib/amsn2-escargot/amsn2.py "$@"
+SH
+  install -Dm644 packaging/$pkgname.desktop "$pkgdir/usr/share/applications/$pkgname.desktop"
+  install -Dm644 amsn2/themes/$pkgname.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/$pkgname.png"
+  install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

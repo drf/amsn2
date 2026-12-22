@@ -1,0 +1,2 @@
+PySide6-Essentials>=6.5
+pycryptodome>=3.15
