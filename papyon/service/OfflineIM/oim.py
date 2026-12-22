@@ -32,6 +32,7 @@ class OIM(SOAPService):
         self._sso = sso
         self._tokens = {}
         self.__lock_key = ""
+        self._lock_retries = 0
         SOAPService.__init__(self, "OIM", proxies)
 
     def set_lock_key(self, lock_key):
@@ -68,10 +69,15 @@ class OIM(SOAPService):
             auth_policy = soap_response.fault.detail.findtext("./oim:RequiredAuthPolicy")
             lock_key_challenge = soap_response.fault.detail.findtext("./oim:LockKeyChallenge")
 
-            if lock_key_challenge:
-                self.__oim.set_lock_key(_msn_challenge(lock_key_challenge))
-            if auth_policy:
+            retry = False
+            if lock_key_challenge and self._lock_retries < 2:
+                self.set_lock_key(_msn_challenge(lock_key_challenge))
+                retry = True
+            if auth_policy and self._lock_retries < 2:
                 self._sso.DiscardSecurityTokens([LiveService.MESSENGER_SECURE])
+                retry = True
+            if retry:
+                self._lock_retries += 1
                 self.Store2(callback, errback, *user_data)
                 return True
 
@@ -90,6 +96,7 @@ class OIM(SOAPService):
 
     def _HandleSOAPResponse(self, request_id, callback, errback, soap_response,
             user_data):
+        self._lock_retries = 0
         run(callback)
 
     def _HandleSOAPFault(self, request_id, callback, errback, soap_response,

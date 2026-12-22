@@ -141,8 +141,14 @@ class NotificationProtocol(BaseProtocol, Timer):
         else:
             if msn_object:
                 self._client._msn_object_store.publish(msn_object)
-            self._send_command('CHG',
-                    (presence, str(client_id), urllib.parse.quote(str(msn_object))))
+            caps = str(client_id)
+            if self._protocol_version < 16:
+                caps = str(getattr(client_id, "capabilities", caps)).split(":")[0]
+            if msn_object:
+                arguments = (presence, caps, urllib.parse.quote(str(msn_object)))
+            else:
+                arguments = (presence, caps)
+            self._send_command('CHG', arguments)
 
     @throttled(2, LastElementQueue())
     def set_display_name(self, display_name):
