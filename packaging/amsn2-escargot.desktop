@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=aMSN 2 Escargot
+GenericName=Instant Messenger
+Comment=MSN / Windows Live Messenger client for Escargot
+Exec=amsn2-escargot
+Icon=amsn2-escargot
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=msn;messenger;escargot;wlm;chat;
+StartupWMClass=amsn2-escargot
