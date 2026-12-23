@@ -450,13 +450,19 @@ class NotificationProtocol(BaseProtocol, Timer):
                 command.arguments[0])
         if len(command.arguments) > 2:
             if command.arguments[2] != '0':
-                msn_object = papyon.p2p.MSNObject.parse(self._client,
+                msn_object = self._parse_msnobj(
                                urllib.parse.unquote(command.arguments[2]))
             else:
                 msn_object = None
             self._client.profile._server_property_changed("msn_object", msn_object)
         else:
             self._client.profile._server_property_changed("msn_object", None)
+
+    def _parse_msnobj(self, data):
+        try:
+            return papyon.p2p.MSNObject.parse(self._client, data)
+        except Exception:
+            return None
 
     def _handle_ILN(self, command):
         self._handle_NLN(command)
@@ -482,7 +488,7 @@ class NotificationProtocol(BaseProtocol, Timer):
 
         if len(command.arguments) > idx:
             if command.arguments[idx] not in ('0', '1'):
-                msn_object = papyon.p2p.MSNObject.parse(self._client,
+                msn_object = self._parse_msnobj(
                                urllib.parse.unquote(command.arguments[idx]))
 
         idx += 1
@@ -544,7 +550,7 @@ class NotificationProtocol(BaseProtocol, Timer):
 
         msn_object = None
         if utl != "" and utl != "0":
-            msn_object = papyon.p2p.MSNObject.parse(self._client, utl)
+            msn_object = self._parse_msnobj( utl)
 
         cm = None
         if len(cm_parts) >= 6 and cm_parts[1] == 'Music' and cm_parts[2] == '1':

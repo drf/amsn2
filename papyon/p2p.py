@@ -160,9 +160,12 @@ class MSNObject(object):
         except:
             raise MSNObjectParseError(xml_data)
 
-        creator = element["Creator"]
-        size = int(element["Size"])
-        type = int(element["Type"])
+        try:
+            creator = element["Creator"]
+            size = int(element["Size"])
+            type = int(element["Type"])
+        except (KeyError, ValueError):
+            raise MSNObjectParseError(xml_data)
 
         if "Location" in element:
             location = xml.unescape(element["Location"])

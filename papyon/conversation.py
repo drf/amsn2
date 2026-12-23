@@ -406,7 +406,10 @@ class AbstractConversation(ConversationInterface, EventsDispatcher):
             for i in range(0, len(parts), 2):
                 if parts[i] == '': break
                 try:
-                    msn_object = p2p.MSNObject.parse(self._client, parts[i+1])
+                    try:
+                        msn_object = p2p.MSNObject.parse(self._client, parts[i+1])
+                    except Exception:
+                        continue
                 except:
                     msn_object = None
                 msn_objects[w2u(parts[i])] = msn_object

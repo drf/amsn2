@@ -438,7 +438,7 @@ class _QtBackend(object):
                     keep = callback(fd, cond)
                 except Exception:
                     logger.exception("io callback failed")
-                    keep = False
+                    keep = True
                 if not keep:
                     self.source_remove(sid)
 
