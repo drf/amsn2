@@ -244,8 +244,6 @@ class ChatWindow(QMainWindow):
         QMainWindow.__init__(self, parent)
         self.session = session
         self.chat = chat
-        self._messages = []
-        self._custom_pending = {}
         self._last_sender = None
         self.setWindowIcon(style.app_icon())
         self.resize(680, 520)
@@ -358,21 +356,30 @@ class ChatWindow(QMainWindow):
         QShortcut(QKeySequence("Escape"), self, self.close)
         QShortcut(QKeySequence("Ctrl+G"), self, self._send_nudge)
 
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        chat.entry_added.connect(self._on_entry)
+        chat.entries_changed.connect(self._rerender)
         chat.message_received.connect(self._on_message)
-        chat.message_sent.connect(self._on_sent)
-        chat.nudge_received.connect(self._on_nudge)
-        chat.nudge_sent.connect(lambda: self._info("You have just sent a nudge."))
         chat.typing.connect(self._on_typing)
-        chat.user_joined.connect(lambda c: (self._info("%s has joined the conversation." % contact_name(c)), self.refresh()))
-        chat.user_left.connect(lambda c: (self._info("%s has left the conversation." % contact_name(c)), self.refresh()))
-        chat.error.connect(lambda t: self._info(t, "#b3261e"))
-        chat.emoticon_ready.connect(self._emoticon_ready)
+        chat.user_joined.connect(self._on_member)
+        chat.user_left.connect(self._on_member)
         session.contact_changed.connect(self._contact_changed)
-        session.dp_ready.connect(lambda a, p: self.refresh())
+        session.dp_ready.connect(self._on_dp)
         session.profile_changed.connect(self.refresh)
         self._apply_input_format()
+        self._offline_notice_shown = True
+        self._rerender()
         self.refresh()
         self._offline_notice_shown = False
+
+    def _on_entry(self, e):
+        self._append(self._render(e))
+
+    def _on_member(self, contact):
+        self.refresh()
+
+    def _on_dp(self, account, path):
+        self.refresh()
 
     def _acc(self):
         return self.session.acc()
@@ -462,32 +469,43 @@ class ChatWindow(QMainWindow):
         self.input.insertPlainText(code)
         self.input.setFocus()
 
-    def _sender_html(self, name, own):
-        color = "#6a7d96"
-        return "<div style='color:%s;margin-top:6px'>%s says (%s):</div>" % (
-            color, html.escape(name), datetime.datetime.now().strftime("%H:%M"))
+    def _render(self, e):
+        when = datetime.datetime.fromtimestamp(e.get("ts", 0) or 0)
+        stamp = when.strftime("%H:%M") if when.date() == datetime.date.today() else when.strftime("%d.%m.%Y %H:%M")
+        faded = e.get("old")
+        if e.get("t") == "info":
+            color = "#9aa6b5" if faded else e.get("color", "#6a7d96")
+            return "<div style='color:%s;font-style:italic;margin-top:4px'>%s</div>" % (color, html.escape(e.get("text", "")))
+        if e.get("oim") is not None:
+            head = "%s sent you an offline message (%s):" % (e.get("name", ""), e.get("oim") or stamp)
+        else:
+            head = "%s says (%s):" % (e.get("name", ""), stamp)
+        return "<div style='color:%s;margin-top:6px'>%s</div>%s" % (
+            "#9aa6b5" if faded else "#6a7d96", html.escape(head),
+            self._body_html(e.get("text", ""), e.get("fmt") or {}, e.get("emo") or {}, faded))
 
-    def _body_html(self, text, fmt, custom):
-        body = emoticons.to_html(text, custom)
+    def _body_html(self, text, fmt, custom, faded=False):
+        body = emoticons.to_html(text, dict((k, v) for k, v in (custom or {}).items() if v))
         css = []
-        if fmt is not None:
-            try:
-                if fmt.font:
-                    css.append("font-family:'%s'" % html.escape(fmt.font, quote=True).replace("'", ""))
-                if fmt.color:
-                    css.append("color:%s" % _bgr_to_hex(fmt.color))
-                if fmt.style & TextFormat.BOLD:
-                    css.append("font-weight:bold")
-                if fmt.style & TextFormat.ITALIC:
-                    css.append("font-style:italic")
-                if fmt.style & TextFormat.UNDERLINE:
-                    css.append("text-decoration:underline")
-            except Exception:
-                pass
+        try:
+            if fmt.get("font"):
+                css.append("font-family:'%s'" % html.escape(fmt["font"], quote=True).replace("'", ""))
+            if fmt.get("color") and not faded:
+                css.append("color:%s" % _bgr_to_hex(fmt["color"]))
+            if faded:
+                css.append("color:#7d8a9c")
+            style_bits = int(fmt.get("style") or 0)
+            if style_bits & TextFormat.BOLD:
+                css.append("font-weight:bold")
+            if style_bits & TextFormat.ITALIC:
+                css.append("font-style:italic")
+            if style_bits & TextFormat.UNDERLINE:
+                css.append("text-decoration:underline")
+        except Exception:
+            pass
         return "<div style='margin-left:12px'><span style=\"%s\">%s</span></div>" % (";".join(css), body)
 
     def _append(self, frag):
-        self._messages.append(frag)
         sb = self.history.verticalScrollBar()
         at_end = sb.value() >= sb.maximum() - 4
         cur = self.history.textCursor()
@@ -500,37 +518,17 @@ class ChatWindow(QMainWindow):
     def _rerender(self):
         self.history.clear()
         cur = self.history.textCursor()
-        for frag in self._messages:
+        for e in self.chat.history:
             cur.movePosition(QTextCursor.MoveOperation.End)
-            cur.insertHtml(frag)
+            cur.insertHtml(self._render(e))
             cur.insertBlock()
         self.history.verticalScrollBar().setValue(self.history.verticalScrollBar().maximum())
 
     def _info(self, text, color="#6a7d96"):
-        self._append("<div style='color:%s;font-style:italic;margin-top:4px'>%s</div>" % (color, html.escape(text)))
+        self.chat.info(text, color)
 
     def _on_message(self, sender, text, fmt, emo):
         self.typing_label.setText(" ")
-        idx = len(self._messages)
-        self._append(self._sender_html(contact_name(sender), False) + self._body_html(text, fmt, emo))
-        for shortcut, path in emo.items():
-            if not path:
-                self._custom_pending.setdefault(shortcut, []).append((idx, sender, text, fmt, emo))
-        self._attention()
-        sounds.play("message", self.session.config.setting("sounds", True))
-
-    def _emoticon_ready(self, shortcut, path):
-        pend = self._custom_pending.pop(shortcut, [])
-        for idx, sender, text, fmt, emo in pend:
-            emo[shortcut] = path
-            if idx < len(self._messages):
-                self._messages[idx] = self._sender_html(contact_name(sender), False) + self._body_html(text, fmt, emo)
-        if pend:
-            self._rerender()
-
-    def _on_sent(self, text, fmt):
-        name = self.session.profile.display_name if self.session.profile else self.session.account
-        self._append(self._sender_html(name, True) + self._body_html(text, fmt, self.session.custom_emoticons()))
 
     def _send(self):
         text = self.input.toPlainText().rstrip()
@@ -547,13 +545,6 @@ class ChatWindow(QMainWindow):
         if self.chat.all_offline():
             return
         self.chat.send_nudge()
-        self.shake()
-
-    def _on_nudge(self, sender):
-        self._info("%s has just sent you a nudge." % contact_name(sender), "#1b3d6e")
-        sounds.play("nudge", self.session.config.setting("sounds", True))
-        self.show()
-        self.raise_()
         self.shake()
 
     def shake(self):
@@ -574,19 +565,6 @@ class ChatWindow(QMainWindow):
         if not self.isActiveWindow():
             from PySide6.QtWidgets import QApplication
             QApplication.alert(self, 0)
-
-    def show_oims(self, messages):
-        for m in messages:
-            when = ""
-            try:
-                when = m.date.strftime("%d.%m.%Y %H:%M") if m.date else ""
-            except Exception:
-                pass
-            name = m.display_name or contact_name(m.sender)
-            self._append("<div style='color:#6a7d96;margin-top:6px'>%s sent you an offline message (%s):</div>%s" % (
-                html.escape(name), when, self._body_html(m.text or "", None, {})))
-        sounds.play("oim", self.session.config.setting("sounds", True))
-        self._attention()
 
     def _send_file(self, path=None):
         if self.chat.all_offline():
@@ -644,5 +622,14 @@ class ChatWindow(QMainWindow):
         self.input.setFocus()
 
     def closeEvent(self, e):
+        for sig, slot in ((self.chat.entry_added, self._on_entry), (self.chat.entries_changed, self._rerender),
+                          (self.chat.message_received, self._on_message), (self.chat.typing, self._on_typing),
+                          (self.chat.user_joined, self._on_member), (self.chat.user_left, self._on_member),
+                          (self.session.contact_changed, self._contact_changed), (self.session.dp_ready, self._on_dp),
+                          (self.session.profile_changed, self.refresh)):
+            try:
+                sig.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
         self.closed.emit(self)
         QMainWindow.closeEvent(self, e)

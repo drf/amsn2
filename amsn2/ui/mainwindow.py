@@ -59,6 +59,7 @@ class MainWindow(QMainWindow):
         s.connection_lost.connect(self._lost)
         s.signed_in.connect(self._signed_in)
         s.chat_requested.connect(self._chat_requested)
+        s.chat_activity.connect(self._chat_activity)
         s.transfer_requested.connect(self._transfer_requested)
         s.oim_fetched.connect(self._oims)
         s.contact_pending.connect(self._pending)
@@ -253,12 +254,13 @@ class MainWindow(QMainWindow):
             w.closed.connect(self._chat_closed)
             w.manage_emoticons.connect(self._emoticons)
             self.windows[id(chat)] = w
-            w.chat.message_received.connect(lambda s, t, f, e, w=w: self._msg_toast(w, s, t))
             if focus:
                 w.show()
                 w.activateWindow()
             else:
-                w.showMinimized() if not self.isActiveWindow() else w.show()
+                w.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+                w.show()
+                w.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
         elif focus:
             w.showNormal()
             w.raise_()
@@ -272,15 +274,36 @@ class MainWindow(QMainWindow):
         self.windows.pop(id(w.chat), None)
         self.session.forget_chat(w.chat)
 
-    def _msg_toast(self, w, sender, text):
-        if not w.isActiveWindow() and self.config.setting("notify_message", True):
-            self._toast("%s says:" % contact_name(sender), text[:200])
+    def _chat_activity(self, chat, kind, sender, text):
+        w = self._window_for(chat, False)
+        if w.isMinimized():
+            w.showNormal()
+        active = w.isActiveWindow()
+        play = self.config.setting("sounds", True)
+        if kind == "nudge":
+            sounds.play("nudge", play)
+            w.raise_()
+            w.shake()
+        elif not active:
+            sounds.play("oim" if kind == "oim" else "message", play)
+        if not active:
+            QApplication.alert(w, 0)
+            if self.config.setting("notify_message", True):
+                if kind == "nudge":
+                    self._toast(APP_NAME, "%s has just sent you a nudge." % sender)
+                elif kind == "oim":
+                    self._toast("%s sent you an offline message:" % sender, text[:200])
+                else:
+                    self._toast("%s says:" % sender, text[:200])
 
     def _transfer_requested(self, transfer):
         peer = transfer.peer
-        chat = self.session.chat_with([peer], focus=False)
+        chat = self.session.chat_for([peer])
         w = self._window_for(chat, False)
-        w.show()
+        if not w.isActiveWindow():
+            QApplication.alert(w, 0)
+            if self.config.setting("notify_message", True):
+                self._toast(APP_NAME, "%s wants to send you a file." % contact_name(peer))
         w.add_transfer(transfer, True, transfer.filename, transfer.size)
 
     def _oims(self, messages):
@@ -289,10 +312,7 @@ class MainWindow(QMainWindow):
             by_sender.setdefault(m.sender.account, []).append(m)
         for account, msgs in by_sender.items():
             contact = self.session.find_contact(account) or msgs[0].sender
-            chat = self.session.chat_with([contact], focus=False)
-            w = self._window_for(chat, False)
-            w.show()
-            w.show_oims(msgs)
+            self.session.chat_for([contact]).add_oims(msgs)
 
     def _pending(self, contact):
         dlg = PendingContactDialog(contact, self)

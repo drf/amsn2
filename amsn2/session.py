@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import logging
 import os
 import time
@@ -74,8 +75,8 @@ class ChatSession(QObject):
     user_joined = Signal(object)
     user_left = Signal(object)
     error = Signal(str)
-    oim_received = Signal(object, str, object)
-    emoticon_ready = Signal(str, str)
+    entry_added = Signal(object)
+    entries_changed = Signal()
     closed = Signal()
 
     def __init__(self, session, contacts, conversation=None):
@@ -85,7 +86,9 @@ class ChatSession(QObject):
         self.conversation = conversation
         self._handler = None
         self._last_typing = 0
-        self.custom_emoticons = {}
+        self.history = []
+        self._pending_emo = {}
+        self._load_history()
         if conversation is not None:
             self._bind(conversation)
 
@@ -97,10 +100,51 @@ class ChatSession(QObject):
     def key(self):
         return tuple(sorted(c.account.lower() for c in self.contacts))
 
-    def _ensure(self):
-        if self.conversation is None:
-            self._bind(papyon.Conversation(self.session.client, self.contacts))
-        return self.conversation
+    def _log_path(self):
+        name = "+".join(self.key).replace("/", "_")
+        return os.path.join(paths.user_dir("history", self.session.account or "_"), name + ".jsonl")
+
+    def _load_history(self):
+        try:
+            with open(self._log_path(), "r", encoding="utf-8") as f:
+                lines = f.readlines()[-200:]
+        except OSError:
+            return
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            entry["old"] = True
+            self.history.append(entry)
+
+    def _add(self, entry, persist=True):
+        entry.setdefault("ts", time.time())
+        self.history.append(entry)
+        if persist:
+            try:
+                data = dict((k, v) for k, v in entry.items() if k not in ("old",))
+                with open(self._log_path(), "a", encoding="utf-8") as f:
+                    f.write(json.dumps(data, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+        self.entry_added.emit(entry)
+        return entry
+
+    def info(self, text, color="#6a7d96", persist=False):
+        return self._add({"t": "info", "text": text, "color": color}, persist)
+
+    @staticmethod
+    def _fmt(fmt):
+        if fmt is None:
+            return {}
+        try:
+            return {"font": fmt.font or "", "color": fmt.color or "", "style": int(fmt.style or 0)}
+        except Exception:
+            return {}
+
+    def _activity(self, kind, sender, text):
+        self.session.chat_activity.emit(self, kind, contact_name(sender) if not isinstance(sender, str) else sender, text)
 
     def all_offline(self):
         return all(c.presence == Presence.OFFLINE for c in self.contacts)
@@ -108,8 +152,11 @@ class ChatSession(QObject):
     def send_message(self, text, formatting=None, emoticons=None):
         if not text:
             return
+        own = self.session.profile.display_name if self.session.profile else self.session.account
+        custom = self.session.custom_emoticons()
         if len(self.contacts) == 1 and self.contacts[0].presence == Presence.OFFLINE:
             self.session.send_oim(self.contacts[0], text)
+            self._add({"t": "msg", "own": True, "name": own, "text": text, "fmt": self._fmt(formatting), "emo": custom})
             self.message_sent.emit(text, formatting)
             return
         objs = {}
@@ -122,14 +169,21 @@ class ChatSession(QObject):
             self._ensure().send_text_message(msg)
         except Exception as e:
             logger.exception("send")
-            self.error.emit(str(e))
+            self.info(str(e), "#b3261e")
             return
+        self._add({"t": "msg", "own": True, "name": own, "text": text, "fmt": self._fmt(formatting), "emo": custom})
         self.message_sent.emit(text, formatting)
+
+    def _ensure(self):
+        if self.conversation is None:
+            self._bind(papyon.Conversation(self.session.client, self.contacts))
+        return self.conversation
 
     def send_nudge(self):
         if self.all_offline():
             return
         self._ensure().send_nudge()
+        self.info("You have just sent a nudge.")
         self.nudge_sent.emit()
 
     def send_typing(self):
@@ -158,18 +212,34 @@ class ChatSession(QObject):
         self.conversation = None
         self._handler = None
 
+    def add_oims(self, messages):
+        for m in messages:
+            when = ""
+            try:
+                when = m.date.strftime("%d.%m.%Y %H:%M") if m.date else ""
+            except Exception:
+                pass
+            name = m.display_name or contact_name(m.sender)
+            self._add({"t": "msg", "own": False, "name": name, "text": m.text or "", "oim": when, "fmt": {}, "emo": {}})
+        if messages:
+            self._activity("oim", messages[-1].display_name or contact_name(messages[-1].sender), messages[-1].text or "")
+
     def on_conversation_state_changed(self, state):
         pass
 
     def on_conversation_error(self, type, error):
+        self.info("The following message could not be delivered to all recipients.", "#b3261e")
         self.error.emit("The following message could not be delivered to all recipients.")
 
     def on_conversation_user_joined(self, contact):
         if contact not in self.contacts:
             self.contacts.append(contact)
+            self.info("%s has joined the conversation." % contact_name(contact))
         self.user_joined.emit(contact)
 
     def on_conversation_user_left(self, contact):
+        if len(self.contacts) > 1:
+            self.info("%s has left the conversation." % contact_name(contact))
         self.user_left.emit(contact)
 
     def on_conversation_user_typing(self, contact):
@@ -177,17 +247,31 @@ class ChatSession(QObject):
 
     def on_conversation_message_received(self, sender, message):
         emo = {}
+        entry = {"t": "msg", "own": False, "name": contact_name(sender), "text": message.content,
+                 "fmt": self._fmt(message.formatting), "emo": emo}
         for shortcut, obj in (message.msn_objects or {}).items():
+            if obj is None:
+                continue
             path = self.session.cached_object_path(obj)
             if path:
                 emo[shortcut] = path
             else:
                 emo[shortcut] = ""
-                self.session.fetch_object(obj, sender, lambda p, s=shortcut: self.emoticon_ready.emit(s, p))
+                self._pending_emo.setdefault(shortcut, []).append(entry)
+                self.session.fetch_object(obj, sender, lambda p, s=shortcut: self._emoticon_ready(s, p))
+        self._add(entry)
         self.message_received.emit(sender, message.content, message.formatting, emo)
+        self._activity("message", sender, message.content)
+
+    def _emoticon_ready(self, shortcut, path):
+        for entry in self._pending_emo.pop(shortcut, []):
+            entry["emo"][shortcut] = path
+        self.entries_changed.emit()
 
     def on_conversation_nudge_received(self, sender):
+        self.info("%s has just sent you a nudge." % contact_name(sender), "#1b3d6e", True)
         self.nudge_received.emit(sender)
+        self._activity("nudge", sender, "")
 
     def on_conversation_message_sent(self, message):
         pass
@@ -217,6 +301,7 @@ class Session(QObject):
     profile_changed = Signal()
     dp_ready = Signal(str, str)
     chat_requested = Signal(object, bool)
+    chat_activity = Signal(object, str, str, str)
     transfer_requested = Signal(object)
     oim_fetched = Signal(object)
     notice = Signal(str)
@@ -544,10 +629,15 @@ class Session(QObject):
         return chat
 
     def forget_chat(self, chat):
-        for k, v in list(self._chats.items()):
-            if v is chat:
-                del self._chats[k]
         chat.leave()
+
+    def chat_for(self, contacts):
+        key = tuple(sorted(c.account.lower() for c in contacts))
+        chat = self._chats.get(key)
+        if chat is None:
+            chat = ChatSession(self, contacts)
+            self._chats[key] = chat
+        return chat
 
     def on_invite_conversation(self, conversation):
         contacts = list(conversation.participants)
@@ -560,7 +650,6 @@ class Session(QObject):
             self._chats[key] = chat
         else:
             chat._bind(conversation)
-        self.chat_requested.emit(chat, False)
 
     def on_invite_file_transfer(self, session):
         self.transfer_requested.emit(session)

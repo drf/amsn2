@@ -27,6 +27,7 @@ Original: aMSN team, papyon (emesene fork). License: GPL 2.
 - "is typing a message" notifications
 - File transfers (send, receive, progress, cancel, drag & drop)
 - Sending and receiving offline messages
+- Conversation history saved per contact and shown again when a conversation is reopened
 - Add, delete, block and unblock contacts, manage groups, accept or decline contact requests
 - Tray icon, notifications and sounds
 
@@ -84,6 +85,6 @@ The script bundles PySide6 and pycryptodome and downloads `appimagetool` if it i
 
 You can get an Escargot account at https://escargot.chat.
 
-Settings are stored in `~/.config/amsn2-escargot/`, display pictures and custom emoticons in `~/.local/share/amsn2-escargot/`.
+Settings are stored in `~/.config/amsn2-escargot/`, display pictures, custom emoticons and conversation history in `~/.local/share/amsn2-escargot/`.
 `~/.cache/amsn2-escargot/amsn2.log` is rewritten on every start (protocol log without your password, but it contains session tokens and contact data).
 Saved passwords are only Base64 encoded in the config file (permissions 600), this is not encryption.
